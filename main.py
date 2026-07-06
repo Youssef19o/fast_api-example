@@ -64,18 +64,16 @@ class ResponseList(BaseModel , Generic[T]):
     
 
 @app.get("/campaigns", response_model=ResponseList[list[Campaign]])
-async def read_campaigns(request: Request, session: sessionDEP, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1)):
-    limit = page_size
-    offset = (page - 1) * limit
+async def read_campaigns(request: Request, session: sessionDEP, offset: int = Query(0, ge=0), limit: int = Query(20, ge=1)):
     data = session.exec(select(Campaign).order_by(Campaign.campaign_id).offset(offset).limit(limit)).all()
 
     base_url = str(request.url).split("?")[0]
 
-    next_url = f"{base_url}?page={page + 1}&page_size={limit}"
+    next_url = f"{base_url}?offset={offset + limit}&limit={limit}"
     
 
-    if page > 1:
-            previous_url = f"{base_url}?page={page - 1}&page_size={limit}"
+    if offset > 0:
+            previous_url = f"{base_url}?offset={max(0, offset - limit)}&limit={limit}"
     else:
             previous_url = None    
 

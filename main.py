@@ -1,16 +1,16 @@
+import base64
 from datetime import datetime, timezone
-from email.policy import default
-from random import randint
+import json
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from typing import Annotated, Any, Generic, Optional, TypeVar
+from typing import Annotated, Generic, Optional, TypeVar
 
 from fastapi.concurrency import asynccontextmanager
 
 from pydantic import BaseModel
-from sqlmodel import Field, SQLModel, Session, create_engine, func, select
+from sqlmodel import Field, SQLModel, Session, create_engine, select
 
 class Campaign(SQLModel, table=True):
-    campaign_id: int | None = Field(default=None, primary_key=True)
+    campaign_id: int  = Field(default=None, primary_key=True)
     name: str = Field(index=True)
     due_date: datetime | None = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), nullable=True, index=True)
@@ -60,27 +60,41 @@ class Response(BaseModel , Generic[T]):
 class ResponseList(BaseModel , Generic[T]): 
     campaigns: T
     next: Optional[str] 
-    previous: Optional[str] 
     
+def encode_cursor(value):
+    raw = json.dumps({"id": value})
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+def decode_cursor(value):
+    try:
+        raw = base64.urlsafe_b64decode(value.encode()).decode()
+        payload = json.loads(raw)
+        return payload.get("id", 0)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid cursor")
 
 @app.get("/campaigns", response_model=ResponseList[list[Campaign]])
-async def read_campaigns(request: Request, session: sessionDEP, offset: int = Query(0, ge=0), limit: int = Query(20, ge=1)):
-    data = session.exec(select(Campaign).order_by(Campaign.campaign_id).offset(offset).limit(limit)).all()
+async def read_campaigns(request: Request, session: sessionDEP, cursor: Optional[str] = Query(None), limit: int = Query(20, ge=1)):
 
+    cursor_id = 0
+
+    if cursor:
+        cursor_id = decode_cursor(cursor)
+
+    data = session.exec(select(Campaign).order_by(Campaign.campaign_id).where(Campaign.campaign_id > cursor_id).limit(limit+1)).all()
+    
     base_url = str(request.url).split("?")[0]
 
-    next_url = f"{base_url}?offset={offset + limit}&limit={limit}"
-    
+    next_url = None
 
-    if offset > 0:
-            previous_url = f"{base_url}?offset={max(0, offset - limit)}&limit={limit}"
-    else:
-            previous_url = None    
+    if len(data) > limit:
+        next_cursor = encode_cursor(data[:limit][-1].campaign_id)    
+        next_url = f"{base_url}?cursor={next_cursor}&limit={limit}" 
+    
 
     return {
         "next": next_url,
-        "previous": previous_url,
-        "campaigns": data    
+        "campaigns": data[:limit]    
     }
 
 @app.get("/campaigns/{id}", response_model=Response[Campaign])
